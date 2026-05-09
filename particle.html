@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>粒子星球手势控制器</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #input-video {
+            display: none;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            color: rgba(255, 255, 255, 0.8);
+            pointer-events: none;
+            user-select: none;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.5rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            text-shadow: 0 0 10px rgba(255, 166, 0, 0.8);
+        }
+
+        .instruction {
+            margin-top: 10px;
+            font-size: 0.85rem;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 12px;
+            border-radius: 8px;
+            border-left: 3px solid #ffaa00;
+            max-width: 320px;
+        }
+
+        .instruction-item {
+            margin: 6px 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status {
+            margin-top: 10px;
+            font-weight: bold;
+            color: #00ffcc;
+            font-size: 1rem;
+        }
+
+        .hand-status {
+            margin-top: 5px;
+            font-size: 0.85rem;
+            color: #aaa;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+            z-index: 20;
+            text-align: center;
+        }
+        
+        #webcam-preview {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            z-index: 10;
+            border: 2px solid #333;
+            border-radius: 8px;
+            opacity: 0.7;
+            transform: scaleX(-1);
+        }
+
+        #audio-controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 10;
+            pointer-events: auto;
+        }
+
+        #audio-controls button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: all 0.3s;
+        }
+
+        #audio-controls button:hover {
+            background: rgba(255, 255, 255, 0.2);
+            border-color: #ffaa00;
+        }
+
+        .warp-effect {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: #00ffff;
+            text-shadow: 0 0 30px #00ffff;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 15;
+            transition: opacity 0.3s;
+        }
+
+        .warp-effect.active {
+            opacity: 1;
+            animation: warpPulse 0.5s ease-out;
+        }
+
+        @keyframes warpPulse {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+            50% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+        }
+    </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loading">正在启动神经连接...<br><span style="font-size:14px; opacity:0.7">请允许摄像头权限</span></div>
+
+    <div id="warp-effect" class="warp-effect">🚀 曲速引擎启动!</div>
+
+    <div id="ui-layer">
+        <h1>粒子星云核心</h1>
+        <div class="instruction">
+            <div class="instruction-item">👋 <b>单手旋转</b>: 控制视角旋转</div>
+            <div class="instruction-item">✊ <b>单手握拳</b>: 加速远离星球</div>
+            <div class="instruction-item">✋ <b>五指张开</b>: 减速靠近星球</div>
+            <div class="instruction-item">👆 <b>食指指天</b>: 触发粒子爆发</div>
+            <div class="instruction-item">🤘 <b>双手比耶</b>: 激活曲速引擎</div>
+            <div class="instruction-item">🙏 <b>双手合十</b>: 重置视角</div>
+        </div>
+        <div id="gesture-status" class="status">等待手势...</div>
+        <div id="hand-count" class="hand-status">检测到手: 0</div>
+    </div>
+
+    <div id="audio-controls">
+        <button id="bgm-toggle">🔊 开启BGM</button>
+    </div>
+
+    <video id="input-video"></video>
+    <canvas id="webcam-preview"></canvas>
+    <div id="canvas-container"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // ==========================================
+        // 1. 全局变量与配置
+        // ==========================================
+        const CONFIG = {
+            planetColor: 0xff6600,
+            ringColor: 0xffffff,
+            particleCount: 15000,
+            ringParticleCount: 6000,
+            starCount: 8000,
+            nebulaCount: 1000,
+            minDistance: 80,
+            maxDistance: 1000,
+            defaultDistance: 300,
+            rotationSpeedMultiplier: 0.08,
+            warpSpeed: 50
+        };
+
+        let scene, camera, renderer, composer;
+        let planetSystem, ringSystem1, ringSystem2, starField, nebulaField;
+        let time = 0;
+        let isWarping = false;
+        let particleExplosion = null;
+
+        // 音频系统
+        const audioSystem = {
+            bgm: null,
+            synth: null,
+            isPlaying: false,
+            effects: {}
+        };
+
+        const cameraState = {
+            radius: CONFIG.defaultDistance,
+            theta: Math.PI / 2,
+            phi: 0,
+            zoomVelocity: 0,
+            targetRadius: CONFIG.defaultDistance,
+            isFist: false,
+            isOpen: false,
+            handRotation: 0,
+            handCount: 0,
+            leftHand: null,
+            rightHand: null
+        };
+
+        const statusEl = document.getElementById('gesture-status');
+        const handCountEl = document.getElementById('hand-count');
+        const loadingEl = document.getElementById('loading');
+        const warpEffectEl = document.getElementById('warp-effect');
+
+        // ==========================================
+        // 2. 音频系统初始化
+        // ==========================================
+        
+        function initAudio() {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioSystem.ctx = new AudioContext();
+            
+            // 创建主增益节点
+            audioSystem.masterGain = audioSystem.ctx.createGain();
+            audioSystem.masterGain.gain.value = 0.3;
+            audioSystem.masterGain.connect(audioSystem.ctx.destination);
+
+            // 创建BGM - 星际穿越风格
+            createInterstellarBGM();
+            
+            // 创建音效
+            createSoundEffects();
+        }
+
+        function createInterstellarBGM() {
+            const ctx = audioSystem.ctx;
+            const oscillators = [];
+            const gains = [];
+            
+            // 创建管风琴风格的和弦
+            const frequencies = [65.41, 98.00, 130.81, 196.00]; // C2, G2, C3, G3
+            
+            frequencies.forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                
+                osc.type = i < 2 ? 'sine' : 'triangle';
+                osc.frequency.value = freq;
+                
+                gain.gain.value = 0.05;
+                
+                osc.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                
+                oscillators.push(osc);
+                gains.push(gain);
+                
+                osc.start();
+            });
+
+            // LFO 调制器 - 创造起伏感
+            const lfo = ctx.createOscillator();
+            const lfoGain = ctx.createGain();
+            lfo.frequency.value = 0.1; // 很慢的调制
+            lfoGain.gain.value = 0.02;
+            lfo.connect(lfoGain);
+            
+            gains.forEach(g => {
+                lfoGain.connect(g.gain);
+            });
+            lfo.start();
+
+            // 添加混响效果
+            const convolver = ctx.createConvolver();
+            const reverbTime = 3;
+            const sampleRate = ctx.sampleRate;
+            const length = sampleRate * reverbTime;
+            const impulse = ctx.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = impulse.getChannelData(channel);
+                for (let i = 0; i < length; i++) {
+                    channelData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2);
+                }
+            }
+            
+            convolver.buffer = impulse;
+            
+            const reverbGain = ctx.createGain();
+            reverbGain.gain.value = 0.4;
+            
+            audioSystem.masterGain.connect(convolver);
+            convolver.connect(reverbGain);
+            reverbGain.connect(ctx.destination);
+
+            audioSystem.bgm = { oscillators, gains, lfo, lfoGain };
+            audioSystem.isPlaying = true;
+        }
+
+        function createSoundEffects() {
+            const ctx = audioSystem.ctx;
+            
+            // 握拳音效 - 低沉的加速声
+            audioSystem.effects.fist = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(50, ctx.currentTime + 0.3);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+                osc.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.3);
+            };
+
+            // 张开音效 - 空灵的上升声
+            audioSystem.effects.open = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(200, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(400, ctx.currentTime + 0.5);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+                osc.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.5);
+            };
+
+            // 粒子爆发音效
+            audioSystem.effects.explosion = () => {
+                const bufferSize = ctx.sampleRate * 0.5;
+                const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.1));
+                }
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                const gain = ctx.createGain();
+                gain.gain.value = 0.3;
+                source.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                source.start();
+            };
+
+            // 曲速引擎音效
+            audioSystem.effects.warp = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 2);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 1);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 2);
+                osc.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                osc.start();
+                osc.stop(ctx.currentTime + 2);
+            };
+
+            // 双手合十音效
+            audioSystem.effects.reset = () => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(440, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.3);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+                osc.connect(gain);
+                gain.connect(audioSystem.masterGain);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.3);
+            };
+        }
+
+        function playEffect(name) {
+            if (audioSystem.effects[name] && audioSystem.isPlaying) {
+                audioSystem.effects[name]();
+            }
+        }
+
+        // ==========================================
+        // 3. Three.js 初始化与场景构建
+        // ==========================================
+        
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x000000, 0.0003);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 5000);
+            camera.position.set(0, 0, CONFIG.defaultDistance);
+
+            renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0;
+            bloomPass.strength = 2.0;
+            bloomPass.radius = 0.5;
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+
+            const particleTexture = createParticleTexture();
+            const glowTexture = createGlowTexture();
+
+            // --- 创建动态星球 ---
+            createDynamicPlanet(particleTexture);
+
+            // --- 创建星环 ---
+            createRings(particleTexture);
+
+            // --- 创建星空背景 ---
+            createStarField(particleTexture);
+
+            // --- 创建星云 ---
+            createNebula(glowTexture);
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createParticleTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const context = canvas.getContext('2d');
+            const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+            gradient.addColorStop(0, 'rgba(255,255,255,1)');
+            gradient.addColorStop(0.2, 'rgba(255,255,255,0.9)');
+            gradient.addColorStop(0.4, 'rgba(255,255,255,0.4)');
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, 64, 64);
+            const texture = new THREE.CanvasTexture(canvas);
+            return texture;
+        }
+
+        function createGlowTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128;
+            canvas.height = 128;
+            const context = canvas.getContext('2d');
+            const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+            gradient.addColorStop(0, 'rgba(255,100,50,0.8)');
+            gradient.addColorStop(0.3, 'rgba(255,50,100,0.4)');
+            gradient.addColorStop(0.6, 'rgba(100,50,255,0.2)');
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, 128, 128);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createDynamicPlanet(texture) {
+            const planetGeo = new THREE.BufferGeometry();
+            const planetPos = [];
+            const planetSizes = [];
+            const planetColors = [];
+            const planetVelocities = [];
+
+            const color1 = new THREE.Color(0xff6600);
+            const color2 = new THREE.Color(0xffaa00);
+            const color3 = new THREE.Color(0xff3300);
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.acos(2 * v - 1);
+                
+                let r = 50;
+                if (Math.random() > 0.7) r = 50 * Math.random();
+
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+
+                planetPos.push(x, y, z);
+                planetSizes.push(Math.random() * 3 + 0.5);
+
+                // 颜色变化
+                const colorMix = Math.random();
+                let finalColor;
+                if (colorMix < 0.33) {
+                    finalColor = color1.clone().lerp(color2, Math.random());
+                } else if (colorMix < 0.66) {
+                    finalColor = color2.clone().lerp(color3, Math.random());
+                } else {
+                    finalColor = color3.clone().lerp(color1, Math.random());
+                }
+                planetColors.push(finalColor.r, finalColor.g, finalColor.b);
+
+                // 粒子运动速度
+                planetVelocities.push(
+                    (Math.random() - 0.5) * 0.5,
+                    (Math.random() - 0.5) * 0.5,
+                    (Math.random() - 0.5) * 0.5
+                );
+            }
+
+            planetGeo.setAttribute('position', new THREE.Float32BufferAttribute(planetPos, 3));
+            planetGeo.setAttribute('size', new THREE.Float32BufferAttribute(planetSizes, 1));
+            planetGeo.setAttribute('color', new THREE.Float32BufferAttribute(planetColors, 3));
+            planetGeo.setAttribute('velocity', new THREE.Float32BufferAttribute(planetVelocities, 3));
+
+            const planetMat = new THREE.PointsMaterial({
+                size: 3,
+                map: texture,
+                transparent: true,
+                opacity: 0.9,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                vertexColors: true
+            });
+
+            planetSystem = new THREE.Points(planetGeo, planetMat);
+            planetSystem.userData = { originalPositions: [...planetPos] };
+            scene.add(planetSystem);
+        }
+
+        function createRings(texture) {
+            const createRing = (radiusInner, radiusOuter, count, tiltX, tiltZ, color) => {
+                const geo = new THREE.BufferGeometry();
+                const pos = [];
+                const colors = [];
+                const ringColor = new THREE.Color(color);
+                
+                for(let i=0; i<count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const r = THREE.MathUtils.lerp(radiusInner, radiusOuter, Math.random());
+                    const x = r * Math.cos(angle);
+                    const y = (Math.random() - 0.5) * 3;
+                    const z = r * Math.sin(angle);
+                    pos.push(x, y, z);
+                    
+                    const particleColor = ringColor.clone();
+                    particleColor.offsetHSL(0, 0, (Math.random() - 0.5) * 0.2);
+                    colors.push(particleColor.r, particleColor.g, particleColor.b);
+                }
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+                
+                const mat = new THREE.PointsMaterial({
+                    size: 2,
+                    map: texture,
+                    transparent: true,
+                    opacity: 0.7,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    vertexColors: true
+                });
+                const sys = new THREE.Points(geo, mat);
+                sys.rotation.x = tiltX;
+                sys.rotation.z = tiltZ;
+                return sys;
+            };
+
+            ringSystem1 = createRing(70, 110, CONFIG.ringParticleCount, Math.PI / 3, Math.PI / 6, 0x00ffff);
+            ringSystem2 = createRing(80, 140, CONFIG.ringParticleCount, -Math.PI / 4, -Math.PI / 8, 0xff00ff);
+            
+            scene.add(ringSystem1);
+            scene.add(ringSystem2);
+        }
+
+        function createStarField(texture) {
+            const starGeo = new THREE.BufferGeometry();
+            const starPos = [];
+            const starSizes = [];
+            const starColors = [];
+
+            for (let i = 0; i < CONFIG.starCount; i++) {
+                const r = 1000 + Math.random() * 3000;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+                
+                starPos.push(x, y, z);
+                starSizes.push(Math.random() * 2 + 0.5);
+
+                // 星星颜色变化
+                const starType = Math.random();
+                const color = new THREE.Color();
+                if (starType < 0.7) {
+                    color.setHSL(0.6, 0.2, 0.8 + Math.random() * 0.2); // 蓝白色
+                } else if (starType < 0.9) {
+                    color.setHSL(0.1, 0.5, 0.7); // 黄色
+                } else {
+                    color.setHSL(0.0, 0.8, 0.6); // 红色
+                }
+                starColors.push(color.r, color.g, color.b);
+            }
+
+            starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+            starGeo.setAttribute('size', new THREE.Float32BufferAttribute(starSizes, 1));
+            starGeo.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
+
+            const starMat = new THREE.PointsMaterial({
+                size: 1.5,
+                map: texture,
+                transparent: true,
+                opacity: 0.8,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                vertexColors: true
+            });
+
+            starField = new THREE.Points(starGeo, starMat);
+            scene.add(starField);
+        }
+
+        function createNebula(texture) {
+            const nebulaGeo = new THREE.BufferGeometry();
+            const nebulaPos = [];
+            const nebulaSizes = [];
+
+            for (let i = 0; i < CONFIG.nebulaCount; i++) {
+                const r = 500 + Math.random() * 1500;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+                
+                nebulaPos.push(x, y, z);
+                nebulaSizes.push(Math.random() * 100 + 50);
+            }
+
+            nebulaGeo.setAttribute('position', new THREE.Float32BufferAttribute(nebulaPos, 3));
+            nebulaGeo.setAttribute('size', new THREE.Float32BufferAttribute(nebulaSizes, 1));
+
+            const nebulaMat = new THREE.PointsMaterial({
+                size: 100,
+                map: texture,
+                transparent: true,
+                opacity: 0.15,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                color: 0xff6600
+            });
+
+            nebulaField = new THREE.Points(nebulaGeo, nebulaMat);
+            scene.add(nebulaField);
+        }
+
+        function createParticleExplosion() {
+            if (particleExplosion) {
+                scene.remove(particleExplosion);
+            }
+
+            const count = 2000;
+            const geo = new THREE.BufferGeometry();
+            const pos = [];
+            const velocities = [];
+            const colors = [];
+            const sizes = [];
+
+            for (let i = 0; i < count; i++) {
+                pos.push(0, 0, 0);
+                
+                const speed = 5 + Math.random() * 10;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                
+                velocities.push(
+                    speed * Math.sin(phi) * Math.cos(theta),
+                    speed * Math.sin(phi) * Math.sin(theta),
+                    speed * Math.cos(phi)
+                );
+
+                const color = new THREE.Color().setHSL(Math.random() * 0.2 + 0.05, 1, 0.5);
+                colors.push(color.r, color.g, color.b);
+                sizes.push(Math.random() * 4 + 1);
+            }
+
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.setAttribute('velocity', new THREE.Float32BufferAttribute(velocities, 3));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geo.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+
+            const mat = new THREE.PointsMaterial({
+                size: 3,
+                map: createParticleTexture(),
+                transparent: true,
+                opacity: 1,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                vertexColors: true
+            });
+
+            particleExplosion = new THREE.Points(geo, mat);
+            particleExplosion.userData = { life: 1.0 };
+            scene.add(particleExplosion);
+
+            playEffect('explosion');
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ==========================================
+        // 4. 动画与逻辑更新
+        // ==========================================
+
+        function updateCamera() {
+            if (isWarping) {
+                cameraState.radius -= CONFIG.warpSpeed;
+                if (cameraState.radius < -500) {
+                    cameraState.radius = 2000;
+                    isWarping = false;
+                    warpEffectEl.classList.remove('active');
+                }
+            } else {
+                if (Math.abs(cameraState.handRotation) > 0.1) {
+                    cameraState.phi += cameraState.handRotation * CONFIG.rotationSpeedMultiplier;
+                }
+
+                if (cameraState.isFist) {
+                    cameraState.zoomVelocity += 0.8;
+                } else if (cameraState.isOpen) {
+                    cameraState.targetRadius = CONFIG.minDistance;
+                    const diff = cameraState.radius - CONFIG.minDistance;
+                    cameraState.zoomVelocity = -diff * 0.05;
+                } else {
+                    cameraState.zoomVelocity *= 0.92;
+                }
+
+                cameraState.radius += cameraState.zoomVelocity;
+
+                if (cameraState.radius < CONFIG.minDistance) {
+                    cameraState.radius = CONFIG.minDistance;
+                    cameraState.zoomVelocity = 0;
+                }
+                if (cameraState.radius > CONFIG.maxDistance) {
+                    cameraState.radius = CONFIG.maxDistance;
+                }
+            }
+
+            if (!cameraState.isFist && !cameraState.isOpen && Math.abs(cameraState.handRotation) < 0.1 && !isWarping) {
+                cameraState.phi -= 0.001;
+            }
+
+            camera.position.x = cameraState.radius * Math.sin(cameraState.theta) * Math.sin(cameraState.phi);
+            camera.position.y = cameraState.radius * Math.cos(cameraState.theta);
+            camera.position.z = cameraState.radius * Math.sin(cameraState.theta) * Math.cos(cameraState.phi);
+
+            camera.lookAt(0, 0, 0);
+        }
+
+        function updateParticles() {
+            time += 0.005;
+
+            // 星球自转和脉动
+            if (planetSystem) {
+                planetSystem.rotation.y = time * 0.1;
+                
+                const positions = planetSystem.geometry.attributes.position.array;
+                const originalPositions = planetSystem.userData.originalPositions;
+                
+                for (let i = 0; i < positions.length; i += 3) {
+                    const idx = i / 3;
+                    const wave = Math.sin(time * 2 + idx * 0.1) * 2;
+                    positions[i] = originalPositions[i] + wave * 0.1;
+                    positions[i+1] = originalPositions[i+1] + Math.cos(time * 1.5 + idx * 0.1) * 2 * 0.1;
+                }
+                planetSystem.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // 星环旋转
+            if (ringSystem1) ringSystem1.rotation.z -= 0.003;
+            if (ringSystem2) ringSystem2.rotation.z += 0.004;
+
+            // 星空缓慢旋转
+            if (starField) {
+                starField.rotation.y = time * 0.02;
+                starField.rotation.x = Math.sin(time * 0.1) * 0.1;
+            }
+
+            // 星云流动
+            if (nebulaField) {
+                nebulaField.rotation.y = time * 0.01;
+                nebulaField.rotation.z = Math.cos(time * 0.05) * 0.05;
+            }
+
+            // 粒子爆炸效果
+            if (particleExplosion) {
+                const positions = particleExplosion.geometry.attributes.position.array;
+                const velocities = particleExplosion.geometry.attributes.velocity.array;
+                
+                for (let i = 0; i < positions.length; i += 3) {
+                    positions[i] += velocities[i] * 0.5;
+                    positions[i+1] += velocities[i+1] * 0.5;
+                    positions[i+2] += velocities[i+2] * 0.5;
+                }
+                
+                particleExplosion.geometry.attributes.position.needsUpdate = true;
+                particleExplosion.userData.life -= 0.02;
+                particleExplosion.material.opacity = particleExplosion.userData.life;
+                
+                if (particleExplosion.userData.life <= 0) {
+                    scene.remove(particleExplosion);
+                    particleExplosion = null;
+                }
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateParticles();
+            updateCamera();
+            composer.render();
+        }
+
+        // ==========================================
+        // 5. MediaPipe Hands 集成 - 双手识别
+        // ==========================================
+        
+        const previewCanvas = document.getElementById('webcam-preview');
+        const previewCtx = previewCanvas.getContext('2d');
+        
+        let lastGesture = '';
+        let gestureCooldown = 0;
+
+        function detectGesture(landmarks) {
+            const fingerTips = [8, 12, 16, 20];
+            const fingerMCPs = [5, 9, 13, 17];
+            const wrist = landmarks[0];
+            
+            const distSq = (p1, p2) => (p1.x - p2.x)**2 + (p1.y - p2.y)**2;
+            
+            let foldedCount = 0;
+            for (let i = 0; i < 4; i++) {
+                const dTip = distSq(landmarks[fingerTips[i]], wrist);
+                const dMcp = distSq(landmarks[fingerMCPs[i]], wrist);
+                if (dTip < dMcp * 1.2) {
+                    foldedCount++;
+                }
+            }
+
+            // 检测食指指天
+            const indexTip = landmarks[8];
+            const indexMCP = landmarks[5];
+            const isPointingUp = indexTip.y < indexMCP.y - 0.1 && foldedCount >= 3;
+
+            // 检测比耶
+            const middleTip = landmarks[12];
+            const middleMCP = landmarks[9];
+            const isPeace = indexTip.y < indexMCP.y && middleTip.y < middleMCP.y && foldedCount >= 2;
+
+            if (isPointingUp) return 'pointing';
+            if (isPeace) return 'peace';
+            if (foldedCount >= 3) return 'fist';
+            if (foldedCount === 0) return 'open';
+            return 'neutral';
+        }
+
+        function onResults(results) {
+            previewCtx.save();
+            previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            previewCtx.drawImage(results.image, 0, 0, previewCanvas.width, previewCanvas.height);
+            
+            cameraState.handCount = results.multiHandLandmarks ? results.multiHandLandmarks.length : 0;
+            handCountEl.innerText = `检测到手: ${cameraState.handCount}`;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hands = results.multiHandLandmarks;
+                
+                // 绘制所有手的骨架
+                hands.forEach((landmarks, index) => {
+                    const color = index === 0 ? '#00FF00' : '#0088FF';
+                    drawConnectors(previewCtx, landmarks, HAND_CONNECTIONS, {color: color, lineWidth: 2});
+                    drawLandmarks(previewCtx, landmarks, {color: '#FF0000', lineWidth: 1, radius: 2});
+                });
+
+                // 处理双手手势
+                if (hands.length === 2) {
+                    const gesture1 = detectGesture(hands[0]);
+                    const gesture2 = detectGesture(hands[1]);
+
+                    // 双手比耶 - 曲速引擎
+                    if (gesture1 === 'peace' && gesture2 === 'peace' && gestureCooldown <= 0) {
+                        isWarping = true;
+                        warpEffectEl.classList.add('active');
+                        playEffect('warp');
+                        gestureCooldown = 120;
+                        statusEl.innerText = "状态: 🤘 双手比耶 - 曲速引擎!";
+                        statusEl.style.color = "#00ffff";
+                    }
+                    // 双手合十检测
+                    else if (gestureCooldown <= 0) {
+                        const wrist1 = hands[0][0];
+                        const wrist2 = hands[1][0];
+                        const distance = Math.sqrt((wrist1.x - wrist2.x)**2 + (wrist1.y - wrist2.y)**2);
+                        
+                        if (distance < 0.15) {
+                            cameraState.radius = CONFIG.defaultDistance;
+                            cameraState.phi = 0;
+                            cameraState.zoomVelocity = 0;
+                            playEffect('reset');
+                            gestureCooldown = 60;
+                            statusEl.innerText = "状态: 🙏 双手合十 - 重置视角";
+                            statusEl.style.color = "#ffff00";
+                        }
+                    }
+                }
+                // 单手处理
+                else if (hands.length === 1) {
+                    const landmarks = hands[0];
+                    const gesture = detectGesture(landmarks);
+
+                    // 计算旋转
+                    const wrist = landmarks[0];
+                    const middleBase = landmarks[9];
+                    const dx = middleBase.x - wrist.x;
+                    cameraState.handRotation = dx * -5.0;
+
+                    // 状态更新
+                    if (gesture === 'fist') {
+                        cameraState.isFist = true;
+                        cameraState.isOpen = false;
+                        if (lastGesture !== 'fist') {
+                            playEffect('fist');
+                        }
+                        statusEl.innerText = "状态: ✊ 握拳 - 加速远离";
+                        statusEl.style.color = "#ff4444";
+                    } else if (gesture === 'open') {
+                        cameraState.isFist = false;
+                        cameraState.isOpen = true;
+                        if (lastGesture !== 'open') {
+                            playEffect('open');
+                        }
+                        statusEl.innerText = "状态: ✋ 张开 - 减速靠近";
+                        statusEl.style.color = "#44ff44";
+                    } else if (gesture === 'pointing' && gestureCooldown <= 0) {
+                        createParticleExplosion();
+                        gestureCooldown = 60;
+                        statusEl.innerText = "状态: 👆 粒子爆发!";
+                        statusEl.style.color = "#ffaa00";
+                    } else {
+                        cameraState.isFist = false;
+                        cameraState.isOpen = false;
+                        statusEl.innerText = "状态: 🤞 旋转控制中";
+                        statusEl.style.color = "#00ffcc";
+                    }
+
+                    lastGesture = gesture;
+                }
+            } else {
+                cameraState.handRotation = 0;
+                cameraState.isFist = false;
+                cameraState.isOpen = false;
+                statusEl.innerText = "未检测到手";
+                statusEl.style.color = "#888";
+            }
+
+            if (gestureCooldown > 0) gestureCooldown--;
+            previewCtx.restore();
+        }
+
+        function initMediaPipe() {
+            const videoElement = document.getElementById('input-video');
+
+            const hands = new window.Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
+
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults(onResults);
+
+            const cameraUtils = new window.Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            
+            cameraUtils.start()
+                .then(() => {
+                    loadingEl.style.display = 'none';
+                })
+                .catch(err => {
+                    loadingEl.innerHTML = "摄像头启动失败: " + err;
+                });
+            
+            previewCanvas.width = 160;
+            previewCanvas.height = 120;
+        }
+
+        // ==========================================
+        // 6. 启动
+        // ==========================================
+        
+        // BGM控制
+        document.getElementById('bgm-toggle').addEventListener('click', function() {
+            if (!audioSystem.ctx) {
+                initAudio();
+                this.innerText = "🔊 关闭BGM";
+            } else {
+                if (audioSystem.isPlaying) {
+                    audioSystem.masterGain.gain.setValueAtTime(0, audioSystem.ctx.currentTime);
+                    audioSystem.isPlaying = false;
+                    this.innerText = "🔇 开启BGM";
+                } else {
+                    audioSystem.masterGain.gain.setValueAtTime(0.3, audioSystem.ctx.currentTime);
+                    audioSystem.isPlaying = true;
+                    this.innerText = "🔊 关闭BGM";
+                }
+            }
+        });
+
+        initThree();
+        animate();
+        initMediaPipe();
+    </script>
+</body>
+</html>
